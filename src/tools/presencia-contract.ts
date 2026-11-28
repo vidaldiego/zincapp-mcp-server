@@ -219,10 +219,31 @@ const classicSummary = z.object({
     effectiveMins: z.number().int(), expectedMins: z.number().int(), deviationMins: z.number().int(),
     status: z.string().max(64), punches: z.number().int(),
 }).strict()
+const classicDay = z.object({ movements: z.array(classicMovement).max(2048), summary: classicSummary }).strict()
+const schedulerAuditTime = archiveTime.unwrap()
+    .regex(/^[1-9]\d{3}-\d{2}-\d{2} (?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,6})?$/)
+    .refine(value => date.safeParse(value.slice(0, 10)).success)
+const recordedAbsence = classicDay.extend({
+    recordedAbsence: z.literal(true),
+    movements: classicDay.shape.movements.length(0),
+    summary: classicSummary.extend({
+        firstClockIn: z.null(), lastClockOut: z.null(), totalWorkMins: z.literal(0), totalBreakMins: z.literal(0),
+        effectiveMins: z.literal(0), expectedMins: z.literal(0), deviationMins: z.literal(0),
+        status: z.literal('ABSENT'), punches: z.literal(0),
+        audit: z.object({
+            createdBy: z.literal('_scheduler'), createdAt: schedulerAuditTime,
+            updatedBy: z.literal('_scheduler'), updatedAt: schedulerAuditTime,
+        }).strict(),
+    }),
+})
 export const archiveDay = z.object({
     employeeId, day: archivedDay, originals: z.array(archivedOriginal).max(1024),
-    classic: z.object({ movements: z.array(classicMovement).max(2048), summary: classicSummary }).strict().optional(),
-}).strict()
+    classic: z.union([classicDay, recordedAbsence]).optional(),
+}).strict().refine(
+    ({ classic, day, originals }) => !classic || !('recordedAbsence' in classic) ||
+        (day.originalCount === 0 && originals.length === 0),
+    { path: ['classic', 'recordedAbsence'] },
+)
 export const archiveOriginalFile = archiveSubject.extend({
     kind: archiveKind, id: archiveUUID, filename: z.string(), bytes: z.number().int().min(1).max(maxArchiveOriginalBytes),
     sha256: archiveSHA256,

@@ -7,6 +7,7 @@ import { test, type TestContext } from 'node:test'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
+import { archiveDay as archiveDayContract } from '../src/tools/presencia-contract.js'
 import { OfficePresencia } from '../src/tools/presencia-office.js'
 import { registerOfficePresencia } from '../src/tools/presencia.js'
 
@@ -548,6 +549,26 @@ test('makes unfinished or denied XLSX download a single explicit failure without
 
 const archiveDate = '2026-10-27'
 const archiveSubject = { employeeId: 17, date: archiveDate }
+const classicArchiveDay = {
+    employeeId: 17, day: { workDate: archiveDate, originalCount: 0 }, originals: [],
+    classic: { movements: [], summary: {
+        firstClockIn: null, lastClockOut: null, totalWorkMins: 0, totalBreakMins: 0,
+        effectiveMins: 0, expectedMins: 0, deviationMins: 0, status: 'MISSING', punches: 0,
+    } },
+}
+const recordedAbsenceDay = {
+    ...classicArchiveDay,
+    classic: {
+        ...classicArchiveDay.classic, recordedAbsence: true,
+        summary: {
+            ...classicArchiveDay.classic.summary, status: 'ABSENT',
+            audit: {
+                createdBy: '_scheduler', createdAt: '2026-10-28 00:01:00',
+                updatedBy: '_scheduler', updatedAt: '2026-10-28 00:01:00.000123',
+            },
+        },
+    },
+}
 const originalBytes = Buffer.from('{"receipt":"synthetic signed original"}')
 const originalMetadata = {
     ...archiveSubject, kind: 'RECEIPT', id: requestId, filename: 'receipt-' + requestId + '.json',
@@ -570,19 +591,85 @@ test('lists archived days under the fixed office profile and bounds a cursor to 
 })
 
 test('reads exactly one classic day and rejects unclassified detail', async t => {
-    const classic = {
-        employeeId: 17, day: { workDate: archiveDate, originalCount: 0 }, originals: [],
-        classic: { movements: [], summary: {
-            firstClockIn: null, lastClockOut: null, totalWorkMins: 0, totalBreakMins: 0,
-            effectiveMins: 0, expectedMins: 0, deviationMins: 0, status: 'MISSING', punches: 0,
-        } },
-    }
-    const { call, calls } = await setup(t, classic)
-    assert.deepEqual(await call('archive_day', archiveSubject), { data: classic })
+    const { call, calls } = await setup(t, classicArchiveDay)
+    assert.deepEqual(await call('archive_day', archiveSubject), { data: classicArchiveDay })
     assert.ok((await call('archive_day', { ...archiveSubject, date: '2026-10-28' })).error)
     assert.deepEqual((await calls()).map(call => call.args.slice(4, 6)), [['archive', 'day'], ['archive', 'day']])
-    const unexpected = await setup(t, { ...classic, classic: { ...classic.classic, gps: { latitude: 12 } } })
+    const unexpected = await setup(t, {
+        ...classicArchiveDay, classic: { ...classicArchiveDay.classic, gps: { latitude: 12 } },
+    })
     assert.ok((await unexpected.call('archive_day', archiveSubject)).error)
+})
+
+test('preserves the explicit recorded classic absence over MCP', async t => {
+    const { call } = await setup(t, recordedAbsenceDay)
+    assert.deepEqual(await call('archive_day', archiveSubject), { data: recordedAbsenceDay })
+})
+
+test('keeps legacy ABSENT summaries without inferring a recorded absence', () => {
+    const classic = classicArchiveDay.classic
+    const legacy = { ...classicArchiveDay, classic: { ...classic, summary: { ...classic.summary, status: 'ABSENT' } } }
+    assert.deepEqual(archiveDayContract.parse(legacy), legacy)
+})
+
+test('preserves the civil audit time at both supported year boundaries', () => {
+    const { classic } = recordedAbsenceDay
+    const { summary } = classic
+    const audit = { ...summary.audit, createdAt: '1000-01-01 00:00:00', updatedAt: '9999-12-31 23:59:59' }
+    const response = { ...recordedAbsenceDay, classic: { ...classic, summary: { ...summary, audit } } }
+    assert.deepEqual(archiveDayContract.parse(response), response)
+})
+
+test('rejects inconsistent or private fields in a recorded classic absence', () => {
+    const { classic } = recordedAbsenceDay
+    const { summary } = classic
+    const withClassic = (changes: Record<string, unknown>) => ({
+        ...recordedAbsenceDay, classic: { ...classic, ...changes },
+    })
+    const withSummary = (changes: Record<string, unknown>) => withClassic({ summary: { ...summary, ...changes } })
+    const withAudit = (changes: Record<string, unknown>) => withSummary({ audit: { ...summary.audit, ...changes } })
+    const archivedOriginal = {
+        kind: 'RECEIPT', id: requestId, eventId: movementId, keyId: exitMovementId,
+        sha256: 'a'.repeat(64), revision: '1', origin: 'MANUAL',
+    }
+    const archivedMovement = {
+        punchId: 1, civilTime: null, occurredAtUtc: null, action: null, method: null,
+        effective: true, originalPunchId: null, correctedBy: null,
+        ruleCenter: { clientId: 0, centerId: 0 }, observedCenter: { clientId: 0, centerId: 0 },
+        audit: summary.audit,
+    }
+    const invalid = {
+        'nonempty originals': { ...recordedAbsenceDay, originals: [archivedOriginal] },
+        'nonzero original count': { ...recordedAbsenceDay, day: { workDate: archiveDate, originalCount: 2 } },
+        'nonempty movements': withClassic({ movements: [archivedMovement] }),
+        'non-ABSENT summary': withSummary({ status: 'MISSING' }),
+        'first clock-in': withSummary({ firstClockIn: '2026-10-27 09:00:00' }),
+        'last clock-out': withSummary({ lastClockOut: '2026-10-27 17:00:00' }),
+        'false marker': withClassic({ recordedAbsence: false }),
+        'null marker': withClassic({ recordedAbsence: null }),
+        'audit without marker': { ...recordedAbsenceDay, classic: { movements: [], summary } },
+        'no audit': withSummary({ audit: undefined }),
+        'null audit': withSummary({ audit: null }),
+        'non-scheduler creator': withAudit({ createdBy: 'employee' }),
+        'non-scheduler updater': withAudit({ updatedBy: 'employee' }),
+        'null creation time': withAudit({ createdAt: null }),
+        'missing update time': withAudit({ updatedAt: undefined }),
+        'ISO timestamp with offset': withAudit({ createdAt: '2026-10-28T00:01:00Z' }),
+        'year 0999': withAudit({ createdAt: '0999-12-31 23:59:59' }),
+        'impossible day': withAudit({ updatedAt: '2026-02-30 00:01:00' }),
+        'hour 24': withAudit({ createdAt: '2026-10-28 24:00:00' }),
+        'minute 61': withAudit({ updatedAt: '2026-10-28 00:61:00' }),
+        'excess precision': withAudit({ updatedAt: '2026-10-28 00:01:00.0000123' }),
+        'private audit field': withAudit({ location: 'private' }),
+        'private summary field': withSummary({ gps: { latitude: 12 } }),
+        'private classic field': withClassic({ raw: 'private' }),
+    }
+    for (const [reason, response] of Object.entries(invalid)) {
+        assert.equal(archiveDayContract.safeParse(response).success, false, reason)
+    }
+    for (const field of ['totalWorkMins', 'totalBreakMins', 'effectiveMins', 'expectedMins', 'deviationMins', 'punches']) {
+        assert.equal(archiveDayContract.safeParse(withSummary({ [field]: 1 })).success, false, field)
+    }
 })
 
 test('returns only metadata and a path for a private exact archive original', async t => {
