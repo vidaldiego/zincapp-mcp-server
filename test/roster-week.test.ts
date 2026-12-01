@@ -109,6 +109,19 @@ test('lists the exact people and revisions returned for the authorized week', as
     ])
 })
 
+test('preserves the meal cutoff on weekly roster cells', async t => {
+    const result = [{
+        ...people[0], cells: people[0].cells.map(cell => cell.date === monday ? {
+            ...cell, draft: { ...visible.changes[0].after, mealExitAfter: '14:00' },
+        } : cell),
+    }]
+    const shown = { ...week, people: result }
+    const roster = await setup(t, { response: shown })
+    assert.deepEqual(await roster.call('get', { week: monday }), { data: shown })
+    const listing = await setup(t, { response: result })
+    assert.deepEqual(await listing.call('people', { week: monday }), { data: result })
+})
+
 test('lists the authorized catalogues and the exact pending dates', async t => {
     for (const [verb, response] of Object.entries({
         people, shifts, pending: [{ employeeId: 17, name: people[0].name, dates: [saturday] }],
@@ -143,6 +156,19 @@ test('prepares a private CLI handoff for the exact cells in a client without con
     assert.deepEqual(preview.input, intent)
     assert.equal(preview.inputMode, 0o600)
     assert.equal(preview.args[5], 'preview')
+})
+
+test('preserves the meal cutoff from a reviewed roster change before private handoff', async t => {
+    const after = { ...visible.changes[0].after, mealExitAfter: '14:00' }
+    const before = { ...after, section: 'Almacén' }
+    const response = {
+        ...visible, changes: [{ employeeId: 17, date: monday, before, after }, ...visible.changes.slice(1)],
+    }
+    const saved = { ...envelope, review: { ...response, proof: envelope.review.proof } }
+    const { call } = await setup(t, { response, envelope: saved })
+    const result = await call('preview', { week: monday, intent })
+    assert.equal(result.error, undefined)
+    assert.deepEqual(result.data.review, response)
 })
 
 test('returns blockers for a copy proposal without writing a confirmable file', async t => {

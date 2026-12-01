@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { employeeId, requestId } from './presencia-contract.js'
+import { employeeId, mealExitAfter, requestId } from './presencia-contract.js'
 
 const date = z.string().date().refine(value => value >= '1000-01-01' && value <= '9998-12-31')
 const instant = z.string().datetime({ offset: true })
@@ -40,7 +40,7 @@ const value = z.object({
     kind: z.enum(['SHIFT', 'REST', 'PENDING', 'HOLIDAY', 'ABSENCE']),
     zone, start: instant.nullish(), end: instant.nullish(),
     paidBreakMinutes: identifier, unpaidBreakMinutes: identifier, plannedCenter: center.nullish(),
-    section: section.nullish(),
+    section: section.nullish(), mealExitAfter: mealExitAfter.optional(),
 }).strict()
 export const rosterPeople = z.array(z.object({
     employeeId, name: z.string(),

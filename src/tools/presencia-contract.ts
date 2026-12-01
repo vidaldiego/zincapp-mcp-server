@@ -8,8 +8,9 @@ const timestamp = z.string().datetime({ offset: true })
 const revision = z.string().min(1).max(128)
 const action = z.enum(['ENTRY', 'START_BREAK', 'END_BREAK', 'EXIT'])
 const centerFields = { clientId: identifier, centerId: identifier }
+const centerPlace = z.object({ kind: z.literal('CENTER'), ...centerFields }).strict()
 const place = z.discriminatedUnion('kind', [
-    z.object({ kind: z.literal('CENTER'), ...centerFields }).strict(),
+    centerPlace,
     z.object({ kind: z.literal('REMOTE') }).strict(),
 ])
 const participation = z.object({
@@ -35,17 +36,29 @@ const cursor = z.string().min(1).max(4096)
 const zone = z.string().min(1).max(50)
 const reason = z.string().min(1).max(500).regex(/\S/)
 const dayStatus = z.enum(['OFF', 'WORKING', 'ON_BREAK', 'CLOSED', 'JUSTIFIED', 'MISSING', 'OPEN_LATE', 'ERROR'])
-const requestStatus = z.enum(['PENDING', 'APPROVED', 'REJECTED'])
+const requestStatus = z.enum(['PENDING', 'APPROVED', 'REJECTED', 'WITHDRAWN'])
 const correctionKind = z.enum(['ADD', 'REPLACE', 'VOID', 'REVERT'])
 const pagination = { cursor: cursor.optional(), limit: z.number().int().min(1).max(100).optional() }
+export const mealExitAfter = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/)
 const schedule = z.object({
     kind: z.enum(['SHIFT', 'REST', 'PENDING', 'HOLIDAY', 'ABSENCE']),
     zone, start: timestamp.nullish(), end: timestamp.nullish(),
+    mealExitAfter: mealExitAfter.optional(), unpaidBreakMinutes: z.number().int().min(0).max(1440).optional(),
+}).strict()
+const mealAssessment = z.object({
+    state: z.enum(['FINAL', 'PROVISIONAL', 'PENDING_MEAL', 'PENDING_RECONFIRMATION', 'UNSUPPORTED']),
+    observedWorkMs: count, deductionMs: count.optional(), netWorkMs: count.optional(),
 }).strict()
 const punch = z.object({ action, at: timestamp }).strict()
+const movement = z.object({
+    action, at: z.string().datetime().regex(/T\d{2}:\d{2}:\d{2}(?:\.\d{1,3}0{0,6})?Z$/), place,
+}).strict()
+const importedProposal = z.object({
+    kind: z.literal('ADD'), movement: movement.extend({ action: z.enum(['ENTRY', 'EXIT']), place: centerPlace }),
+}).strict()
 const dayRequest = z.object({
     id: requestId, employeeId, workDate: date, reason, createdAt: timestamp, status: requestStatus,
-    resolvedAt: timestamp.nullish(), resolutionReason: reason.nullish(),
+    resolvedAt: timestamp.nullish(), resolutionReason: reason.nullish(), proposedChange: importedProposal.optional(),
 }).strict()
 
 export const daySubject = z.object({ employeeId, date }).strict()
@@ -66,7 +79,7 @@ export const officeDays = z.object({
     date, zone, asOf: timestamp,
     rows: z.array(z.object({
         employeeId, name: z.string(), status: dayStatus,
-        schedule: schedule.nullish(), lastPunch: punch.nullish(), pendingRequests: count,
+        schedule: schedule.nullish(), lastPunch: punch.nullish(), pendingRequests: count, mealPending: z.boolean().optional(),
     }).strict()),
     counts: z.object({ total: count, byStatus: z.record(dayStatus, count) }).strict(),
     nextCursor: cursor.nullish(),
@@ -84,14 +97,12 @@ export const day = z.object({
         replacementExitPunchId: requestId.nullish(), revertedCorrectionId: requestId.nullish(),
     }).strict()),
     requests: z.array(dayRequest),
-    capabilities: z.object({ correct: z.boolean(), resolve: z.boolean() }).strict(),
+    capabilities: z.object({ correct: z.boolean(), resolve: z.boolean(), confirmMeal: z.boolean().optional() }).strict(),
     placeLabels: z.array(z.object({ ...centerFields, name: z.string().min(1) }).strict()).optional(),
+    meal: mealAssessment.optional(),
 }).strict()
 export const requestsPage = z.object({ rows: z.array(dayRequest), nextCursor: cursor.nullish() }).strict()
 
-const movement = z.object({
-    action, at: z.string().datetime().regex(/T\d{2}:\d{2}:\d{2}(?:\.\d{1,3}0{0,6})?Z$/), place,
-}).strict()
 const singleMovementChange = z.discriminatedUnion('kind', [
     z.object({ kind: z.literal('ADD'), movement }).strict(),
     z.object({ kind: z.literal('REPLACE'), punchId: requestId, movement }).strict(),
@@ -134,16 +145,16 @@ export const proposalEnvelope = z.object({
     identity: proposalIdentity,
     review,
 }).strict()
-const b3ReceiptKind = z.enum(['CORRECTION', 'REQUEST_CREATE', 'REQUEST_RESOLVE'])
+const nonPunchReceiptKind = z.enum(['CORRECTION', 'REQUEST_CREATE', 'REQUEST_RESOLVE', 'MEAL_CONFIRMATION'])
 export const receipt = z.object({
     requestId,
     outcome: z.enum(['NOT_OBSERVED', 'CONFIRMED', 'REJECTED', 'CANCELLED']),
-    kind: z.enum(['CONFIGURE', 'ASSISTED_PUNCH', 'OWN_PUNCH', ...b3ReceiptKind.options]).nullish(),
+    kind: z.enum(['CONFIGURE', 'ASSISTED_PUNCH', 'OWN_PUNCH', ...nonPunchReceiptKind.options]).nullish(),
     code: z.string().nullish(),
     employeeId: employeeId.nullish(),
     workDate: date.nullish(),
     punch: punch.nullish(),
-}).strict().refine(value => !b3ReceiptKind.safeParse(value.kind).success || value.punch == null)
+}).strict().refine(value => !nonPunchReceiptKind.safeParse(value.kind).success || value.punch == null)
 
 const reportDate = date.refine(value => value >= '1000-01-01' && value <= '9998-12-31')
 const reportEmployees = z.array(employeeId).max(500)
@@ -159,8 +170,9 @@ export const reportSummary = z.object({
     from: reportDate, until: reportDate, zone, asOf: timestamp, canExport: z.boolean(),
     rows: z.array(z.object({
         employeeId, name: z.string(), dayCount: count, byStatus: z.record(dayStatus, count), totals: dayTotals,
+        pendingMealDays: count.optional(),
     }).strict()).max(500),
-    totals: dayTotals,
+    totals: dayTotals, pendingMealDays: count.optional(),
 }).strict()
 export const reportReview = z.object({
     requestId,
@@ -178,3 +190,69 @@ export const reportReceipt = z.object({
 export const reportXlsx = z.object({
     requestId, filename: z.string().regex(/^presencia-\d{4}-\d{2}-\d{2}_\d{4}-\d{2}-\d{2}\.xlsx$/), bytes: count.positive(),
 }).strict()
+
+const archiveCursor = z.string().min(1).max(4096)
+const archiveKind = z.enum(['RECEIPT', 'DECISION'])
+const archiveSHA256 = z.string().regex(/^[a-f0-9]{64}$/)
+const archiveUUID = z.string().regex(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/)
+export const maxArchiveOriginalBytes = 128 << 10
+const archivedDay = z.object({
+    workDate: reportDate, originalCount: z.union([z.literal(0), z.number().int().min(2).max(1024)]),
+}).strict()
+const archivedOriginal = z.object({
+    kind: archiveKind, id: archiveUUID, eventId: archiveUUID, keyId: archiveUUID, sha256: archiveSHA256,
+    revision: z.string().regex(/^[1-9][0-9]{0,19}$/), origin: z.enum(['TERMINAL', 'EMPLOYEE', 'MANUAL']),
+}).strict()
+
+export const archiveFilter = z.object({
+    employeeId, from: reportDate, until: reportDate, cursor: archiveCursor.optional(), limit: z.number().int().min(1).max(100).optional(),
+}).strict()
+export const archiveSubject = z.object({ employeeId, date: reportDate }).strict()
+export const archiveOriginalInput = archiveSubject.extend({ kind: archiveKind, originalId: requestId })
+export const archivePage = z.object({
+    employeeId, days: z.array(archivedDay).max(100), nextCursor: archiveCursor.nullish(),
+}).strict()
+
+const archiveTime = z.string().max(32).nullable()
+const archiveText = z.string().max(64).nullable()
+const archiveCenter = z.object(centerFields).strict()
+const classicMovement = z.object({
+    punchId: z.number().int().safe(), civilTime: archiveTime, occurredAtUtc: archiveTime, action: archiveText, method: archiveText,
+    effective: z.boolean(), originalPunchId: z.number().int().safe().nullable(), correctedBy: archiveText,
+    ruleCenter: archiveCenter, observedCenter: archiveCenter,
+    audit: z.object({ createdBy: archiveText, createdAt: archiveTime, updatedBy: archiveText, updatedAt: archiveTime }).strict(),
+}).strict()
+const classicSummary = z.object({
+    firstClockIn: archiveTime, lastClockOut: archiveTime, totalWorkMins: z.number().int(), totalBreakMins: z.number().int(),
+    effectiveMins: z.number().int(), expectedMins: z.number().int(), deviationMins: z.number().int(),
+    status: z.string().max(64), punches: z.number().int(),
+}).strict()
+const classicDay = z.object({ movements: z.array(classicMovement).max(2048), summary: classicSummary }).strict()
+const schedulerAuditTime = archiveTime.unwrap()
+    .regex(/^[1-9]\d{3}-\d{2}-\d{2} (?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,6})?$/)
+    .refine(value => date.safeParse(value.slice(0, 10)).success)
+const recordedAbsence = classicDay.extend({
+    recordedAbsence: z.literal(true),
+    movements: classicDay.shape.movements.length(0),
+    summary: classicSummary.extend({
+        firstClockIn: z.null(), lastClockOut: z.null(), totalWorkMins: z.literal(0), totalBreakMins: z.literal(0),
+        effectiveMins: z.literal(0), expectedMins: z.literal(0), deviationMins: z.literal(0),
+        status: z.literal('ABSENT'), punches: z.literal(0),
+        audit: z.object({
+            createdBy: z.literal('_scheduler'), createdAt: schedulerAuditTime,
+            updatedBy: z.literal('_scheduler'), updatedAt: schedulerAuditTime,
+        }).strict(),
+    }),
+})
+export const archiveDay = z.object({
+    employeeId, day: archivedDay, originals: z.array(archivedOriginal).max(1024),
+    classic: z.union([classicDay, recordedAbsence]).optional(),
+}).strict().refine(
+    ({ classic, day, originals }) => !classic || !('recordedAbsence' in classic) ||
+        (day.originalCount === 0 && originals.length === 0),
+    { path: ['classic', 'recordedAbsence'] },
+)
+export const archiveOriginalFile = archiveSubject.extend({
+    kind: archiveKind, id: archiveUUID, filename: z.string(), bytes: z.number().int().min(1).max(maxArchiveOriginalBytes),
+    sha256: archiveSHA256,
+})
