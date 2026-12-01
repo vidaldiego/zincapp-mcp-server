@@ -39,9 +39,15 @@ const dayStatus = z.enum(['OFF', 'WORKING', 'ON_BREAK', 'CLOSED', 'JUSTIFIED', '
 const requestStatus = z.enum(['PENDING', 'APPROVED', 'REJECTED', 'WITHDRAWN'])
 const correctionKind = z.enum(['ADD', 'REPLACE', 'VOID', 'REVERT'])
 const pagination = { cursor: cursor.optional(), limit: z.number().int().min(1).max(100).optional() }
+export const mealExitAfter = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/)
 const schedule = z.object({
     kind: z.enum(['SHIFT', 'REST', 'PENDING', 'HOLIDAY', 'ABSENCE']),
     zone, start: timestamp.nullish(), end: timestamp.nullish(),
+    mealExitAfter: mealExitAfter.optional(), unpaidBreakMinutes: z.number().int().min(0).max(1440).optional(),
+}).strict()
+const mealAssessment = z.object({
+    state: z.enum(['FINAL', 'PROVISIONAL', 'PENDING_MEAL', 'PENDING_RECONFIRMATION', 'UNSUPPORTED']),
+    observedWorkMs: count, deductionMs: count.optional(), netWorkMs: count.optional(),
 }).strict()
 const punch = z.object({ action, at: timestamp }).strict()
 const movement = z.object({
@@ -73,7 +79,7 @@ export const officeDays = z.object({
     date, zone, asOf: timestamp,
     rows: z.array(z.object({
         employeeId, name: z.string(), status: dayStatus,
-        schedule: schedule.nullish(), lastPunch: punch.nullish(), pendingRequests: count,
+        schedule: schedule.nullish(), lastPunch: punch.nullish(), pendingRequests: count, mealPending: z.boolean().optional(),
     }).strict()),
     counts: z.object({ total: count, byStatus: z.record(dayStatus, count) }).strict(),
     nextCursor: cursor.nullish(),
@@ -91,8 +97,9 @@ export const day = z.object({
         replacementExitPunchId: requestId.nullish(), revertedCorrectionId: requestId.nullish(),
     }).strict()),
     requests: z.array(dayRequest),
-    capabilities: z.object({ correct: z.boolean(), resolve: z.boolean() }).strict(),
+    capabilities: z.object({ correct: z.boolean(), resolve: z.boolean(), confirmMeal: z.boolean().optional() }).strict(),
     placeLabels: z.array(z.object({ ...centerFields, name: z.string().min(1) }).strict()).optional(),
+    meal: mealAssessment.optional(),
 }).strict()
 export const requestsPage = z.object({ rows: z.array(dayRequest), nextCursor: cursor.nullish() }).strict()
 
@@ -138,16 +145,16 @@ export const proposalEnvelope = z.object({
     identity: proposalIdentity,
     review,
 }).strict()
-const b3ReceiptKind = z.enum(['CORRECTION', 'REQUEST_CREATE', 'REQUEST_RESOLVE'])
+const nonPunchReceiptKind = z.enum(['CORRECTION', 'REQUEST_CREATE', 'REQUEST_RESOLVE', 'MEAL_CONFIRMATION'])
 export const receipt = z.object({
     requestId,
     outcome: z.enum(['NOT_OBSERVED', 'CONFIRMED', 'REJECTED', 'CANCELLED']),
-    kind: z.enum(['CONFIGURE', 'ASSISTED_PUNCH', 'OWN_PUNCH', ...b3ReceiptKind.options]).nullish(),
+    kind: z.enum(['CONFIGURE', 'ASSISTED_PUNCH', 'OWN_PUNCH', ...nonPunchReceiptKind.options]).nullish(),
     code: z.string().nullish(),
     employeeId: employeeId.nullish(),
     workDate: date.nullish(),
     punch: punch.nullish(),
-}).strict().refine(value => !b3ReceiptKind.safeParse(value.kind).success || value.punch == null)
+}).strict().refine(value => !nonPunchReceiptKind.safeParse(value.kind).success || value.punch == null)
 
 const reportDate = date.refine(value => value >= '1000-01-01' && value <= '9998-12-31')
 const reportEmployees = z.array(employeeId).max(500)
@@ -163,8 +170,9 @@ export const reportSummary = z.object({
     from: reportDate, until: reportDate, zone, asOf: timestamp, canExport: z.boolean(),
     rows: z.array(z.object({
         employeeId, name: z.string(), dayCount: count, byStatus: z.record(dayStatus, count), totals: dayTotals,
+        pendingMealDays: count.optional(),
     }).strict()).max(500),
-    totals: dayTotals,
+    totals: dayTotals, pendingMealDays: count.optional(),
 }).strict()
 export const reportReview = z.object({
     requestId,

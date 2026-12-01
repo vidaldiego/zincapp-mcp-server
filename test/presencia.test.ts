@@ -208,6 +208,19 @@ test('lists office days with the exact date, filters and opaque cursor', async t
     ], input: null }])
 })
 
+const mealSchedule = { ...schedule, mealExitAfter: '14:00', unpaidBreakMinutes: 30 }
+
+test('preserves the pending meal and deduction schedule in office days', async t => {
+    const result = {
+        date: workDate, zone: 'Europe/Madrid', asOf: '2026-11-26T16:00:00Z',
+        rows: [{ employeeId: 17, name: 'Empleado de prueba', status: 'CLOSED', schedule: mealSchedule,
+            lastPunch: { action: 'EXIT', at: schedule.end }, pendingRequests: 0, mealPending: true }],
+        counts: { total: 1, byStatus: { CLOSED: 1 } },
+    }
+    const { call } = await setup(t, result)
+    assert.deepEqual(await call('days_list', { date: workDate, view: 'PENDING' }), { data: result })
+})
+
 test('returns the complete office day for the exact person and logical date', async t => {
     const result = {
         employeeId: 17, name: 'Empleado de prueba', workDate, zone: 'Europe/Madrid', revision: review.revision,
@@ -237,6 +250,34 @@ test('returns the complete office day for the exact person and logical date', as
         ...result, placeLabels: [{ ...placeLabels[0], proof: review.proof }],
     })
     const rejected = await withExtraData.call('days_get', { employeeId: 17, date: workDate })
+    assert.ok(rejected.error)
+    assert.doesNotMatch(JSON.stringify(rejected), /synthetic-opaque-proof/)
+})
+
+test('preserves pending and final meal assessments on the exact office day', async t => {
+    const observedWorkMs = 28_800_000
+    const pending = { state: 'PENDING_MEAL', observedWorkMs }
+    const final = { state: 'FINAL', observedWorkMs, deductionMs: 1_800_000, netWorkMs: 27_000_000 }
+    const result = {
+        employeeId: 17, name: 'Empleado de prueba', workDate, zone: 'Europe/Madrid', revision: review.revision,
+        status: 'CLOSED', schedule: mealSchedule, totals: { provisionalMs: 0, breakMs: 0 },
+        movements: [
+            { id: movementId, ...movement, origin: 'CORRECTION', effective: true },
+            { id: exitMovementId, ...exitMovement, origin: 'CORRECTION', effective: true },
+        ],
+        corrections: [], requests: [], capabilities: { correct: true, resolve: false, confirmMeal: true },
+    }
+    const subject = { employeeId: 17, date: workDate }
+    for (const [meal, confirmedMs] of [[pending, 0], [final, 27_000_000]] as const) {
+        const detail = { ...result, meal, totals: { ...result.totals, confirmedMs } }
+        const { call } = await setup(t, detail)
+        assert.deepEqual(await call('days_get', subject), { data: detail })
+    }
+
+    const invalid = await setup(t, {
+        ...result, totals: { ...result.totals, confirmedMs: 0 }, meal: { ...pending, proof: review.proof },
+    })
+    const rejected = await invalid.call('days_get', subject)
     assert.ok(rejected.error)
     assert.doesNotMatch(JSON.stringify(rejected), /synthetic-opaque-proof/)
 })
@@ -432,6 +473,18 @@ test('recovers B3 receipts by operation UUID without a write or retry', async t 
     }
 })
 
+test('recovers a meal confirmation receipt by UUID without accepting a punch', async t => {
+    const receipt = { requestId, outcome: 'CONFIRMED', kind: 'MEAL_CONFIRMATION', employeeId: 17, workDate }
+    const { call, calls } = await setup(t, receipt)
+    assert.deepEqual(await call('operation', { requestId }), { data: receipt })
+    assert.deepEqual(await calls(), [{ args: [
+        '--profile=trusted-office', '--json', 'attendance', 'presencia', 'operation', 'get', '--request-id=' + requestId,
+    ], input: null }])
+
+    const invalid = await setup(t, { ...receipt, punch: { action: 'EXIT', at: schedule.end } })
+    assert.ok((await invalid.call('operation', { requestId })).error)
+})
+
 const reportFilter = { from: '2026-11-01', until: '2026-11-07', employeeIds: [22, 17], center: { clientId: 0, centerId: 0 } }
 const exportReview = {
     requestId, filter: { ...reportFilter, employeeIds: [17, 22] }, employeeCount: 2,
@@ -454,6 +507,16 @@ test('reads the report summary with the exact optional people, dates and complet
         '--profile=trusted-office', '--json', 'attendance', 'presencia', 'report', 'summary',
         '--from=2026-11-01', '--until=2026-11-07', '--employee-id=22', '--employee-id=17', '--client-id=0', '--center-id=0',
     ])
+})
+
+test('preserves pending meal days in report rows and their aggregate', async t => {
+    const totals = { confirmedMs: 0, provisionalMs: 0, breakMs: 0 }
+    const result = {
+        ...summary, totals, pendingMealDays: 1,
+        rows: [{ ...summary.rows[0], totals, pendingMealDays: 1 }],
+    }
+    const { call } = await setup(t, result)
+    assert.deepEqual(await call('report_summary', reportFilter), { data: result })
 })
 
 test('rejects a report row outside the explicitly selected employees', async t => {
