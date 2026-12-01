@@ -3,7 +3,7 @@
 The ZincApp MCP server runs locally over stdio. Set `ZINCAPP_AGENT_TOKEN` for
 the existing developer and operator tools.
 
-## Cuadrantes de RR. HH.
+## Cuadrantes de Attendance clásico
 
 Para gestionar cuadrantes, configura una instancia local del MCP para el
 perfil de oficina de la empresa. El perfil ya debe estar configurado y
@@ -54,12 +54,12 @@ La herramienta de importación recibe asignaciones verificadas, con la versión
 exacta del turno. La carga directa de PDF y la autenticación de oficina para
 un MCP remoto se tratan aparte.
 
-## Presencia de RR. HH. (candidato B0–B5)
+## Presencia de RR. HH.
 
-El candidato de laboratorio usa las mismas variables de oficina
-`ZINCAPP_ROSTER_CLI` y `ZINCAPP_ROSTER_PROFILE`. Fija una versión de
-`zincapi` con `attendance presencia` y configura una instancia local
-por perfil. El perfil determina la empresa y los permisos vigentes.
+Las herramientas de Presencia están disponibles desde MCP `1.14.0` y
+requieren ZincAPI CLI `v0.8.0` o posterior. Configura una instancia local
+por perfil con `ZINCAPP_ROSTER_CLI` y `ZINCAPP_ROSTER_PROFILE`. El perfil de
+oficina determina la empresa y los permisos vigentes.
 
 1. `attendance_presencia_configuration_get` consulta las vigencias y la
    revisión de configuración del empleado indicado.
@@ -191,17 +191,12 @@ cambiar el contenido de una exportación.
 
 ### Actualización local desde MCP 1.13.0
 
-Desde el repositorio del candidato, ejecuta `yarn build` y genera el
-paquete de laboratorio con `yarn pack --filename /ruta/al/candidato.tgz`.
-En el proyecto que aloja el servidor MCP, instala ese archivo con
-`yarn add "file:/ruta/al/candidato.tgz"`. Conserva `ZINCAPP_ROSTER_PROFILE`
-y usa en `ZINCAPP_ROSTER_CLI` el binario que incluye
-`attendance presencia report` y `attendance presencia archive`. Reinicia el servidor MCP y comprueba el
-listado de herramientas. Se conservan los nombres y los argumentos de
-los cuadrantes anteriores durante la transición. Las herramientas nuevas
-de Presencia operan con la misma sesión de oficina.
+En el proyecto que aloja el servidor MCP, instala
+`yarn add --exact @zincapp/mcp-server@1.14.0`. Conserva
+`ZINCAPP_ROSTER_PROFILE` y apunta `ZINCAPP_ROSTER_CLI` al binario actualizado.
+Reinicia la instancia local y comprueba que anuncia
+`attendance_presencia_days_list` y `attendance_roster_week_get`.
 
-La activación del candidato en oficina forma parte del corte coordinado.
 La fixture de entrada de las pruebas se obtuvo de las secciones
 `ConfigurationChange` y `AssistedPunch` del contrato de ZincAPI
 `contracts/presencia/fixtures/b0-b2.json` en `4d68f5b7c`.
