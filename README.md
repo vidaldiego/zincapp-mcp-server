@@ -60,6 +60,7 @@ Las herramientas de Presencia están disponibles desde MCP `1.14.0` y
 requieren ZincAPI CLI `v0.8.0` o posterior. Configura una instancia local
 por perfil con `ZINCAPP_ROSTER_CLI` y `ZINCAPP_ROSTER_PROFILE`. El perfil de
 oficina determina la empresa y los permisos vigentes.
+Usa una CLI que admita pausas tipadas cuando el empleado las tenga habilitadas.
 
 1. `attendance_presencia_configuration_get` consulta las vigencias y la
    revisión de configuración del empleado indicado.
@@ -69,6 +70,8 @@ oficina determina la empresa y los permisos vigentes.
 3. `attendance_presencia_assist_preview` prepara un fichaje asistido. Indica
    empleado, acción, centro o remoto y motivo. La hora la fija el servidor
    al aplicar. Usa un UUID por intento y consérvalo para comprobar su resultado.
+   Para iniciar una pausa tipada, pasa `breakTypeVersionId` con el `versionId`
+   que devuelve la configuración del empleado. Úsalo solo en `START_BREAK`.
 4. `attendance_presencia_days_list` lista jornadas y totales por estado
    con filtros de fecha, búsqueda, centro administrativo, vista y estado.
    El centro se indica con `clientId` y `centerId`. Para otra página usa
@@ -85,6 +88,9 @@ oficina determina la empresa y los permisos vigentes.
    movimientos se expresan en UTC con precisión de hasta milisegundos. En
    una jornada omitida, `ADD` puede incluir `movement` con `ENTRY` y
    `exit` con `EXIT`, cada uno con su propio instante y lugar.
+   El detalle de la jornada incluye el tipo registrado y los tipos disponibles.
+   Al mover el inicio de una pausa con `REPLACE`, puedes omitir
+   `breakTypeVersionId` para conservar el tipo original.
 8. `attendance_presencia_resolution_preview` prepara la aprobación o el
    rechazo de una solicitud. Indica `solicitudId`, persona y fecha exactas,
    UUID de operación, revisión de la jornada y motivo. La aprobación

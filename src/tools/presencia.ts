@@ -51,7 +51,7 @@ export function registerOfficePresencia(server: McpServer, presencia: OfficePres
         presencia.previewConfiguration(employeeId, change)))
 
     server.registerTool('attendance_presencia_assist_preview', {
-        description: 'Revisa un fichaje asistido con persona, acción, lugar y motivo explícitos. Entrega una propuesta privada para confirmación en la CLI interactiva. La hora la fija el servidor al aplicar.',
+        description: 'Revisa un fichaje asistido con persona, acción, lugar y motivo explícitos. Para START_BREAK tipado, indica breakTypeVersionId de la configuración de esa persona. Entrega una propuesta privada para confirmación en la CLI interactiva. La hora la fija el servidor al aplicar.',
         inputSchema: z.object({ punch: assistedPunch }).strict(), annotations: privateReview,
     }, safe(async ({ punch }: { punch: z.output<typeof assistedPunch> }) => presencia.previewAssist(punch)))
 

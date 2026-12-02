@@ -765,3 +765,71 @@ test('removes failed attempts after a wrong subject, digest, symlink, file mode 
         assert.deepEqual(await readdir(stateDir), [])
     }
 })
+
+const typedBreak = {
+    typeId: 'a6a62113-be57-4b4f-bd18-6727a03c89dd',
+    versionId: '91332f5b-d29e-4e84-b03c-4118a81943dc',
+    label: 'Comida', paid: false, mealTreatment: 'UNRELATED', minimumDurationMs: 0, enabled: true,
+}
+
+test('reads the enabled break types and capture mode for the exact employee', async t => {
+    const configuration = {
+        employeeId: 17, revision: review.revision, periods: [{
+            effectiveFrom: workDate, mode: 'SCHEDULED', allowRemote: true, requireGps: false, centers: [], defaultCaptureMode: 'ENTRY_EXIT',
+        }], breakTypes: [typedBreak],
+    }
+    const { call } = await setup(t, configuration)
+    assert.deepEqual(await call('configuration_get', { employeeId: 17 }), { data: configuration })
+})
+
+test('keeps the break version on the returned day without exposing extra fields', async t => {
+    const detail = {
+        employeeId: 17, name: 'Empleado de prueba', workDate, zone: 'Europe/Madrid', revision: review.revision,
+        status: 'ON_BREAK', totals: { confirmedMs: 3600000, provisionalMs: 0, breakMs: 0 },
+        movements: [{ id: movementId, action: 'START_BREAK', at: when, place: { kind: 'REMOTE' }, origin: 'OWN_PUNCH',
+            effective: true, breakType: typedBreak }],
+        corrections: [], requests: [], capabilities: { correct: true, resolve: false }, breakTypes: [typedBreak],
+    }
+    const accepted = await setup(t, detail)
+    assert.deepEqual(await accepted.call('days_get', { employeeId: 17, date: workDate }), { data: detail })
+    const archive = { ...detail, status: 'CLOSED', archived: true, capabilities: { correct: false, resolve: false } }
+    const archived = await setup(t, archive)
+    assert.deepEqual(await archived.call('days_get', { employeeId: 17, date: workDate }), { data: archive })
+    const invalid = await setup(t, { ...detail, breakTypes: [{ ...typedBreak, proof: review.proof }] })
+    assert.ok((await invalid.call('days_get', { employeeId: 17, date: workDate })).error)
+})
+
+test('binds assisted break review to the exact selected version', async t => {
+    const punch = { ...AssistedPunch, action: 'START_BREAK', breakTypeVersionId: typedBreak.versionId }
+    const reviewed = { ...review, proposal: punch }
+    const accepted = await setup(t, reviewed, { schemaVersion: 1, identity, review: reviewed })
+    assert.deepEqual((await accepted.call('assist_preview', { punch })).data?.review.proposal, punch)
+    assert.deepEqual((await accepted.calls())[0].input, punch)
+
+    const wrong = { ...reviewed, proposal: { ...punch, breakTypeVersionId: movementId } }
+    const invalid = await setup(t, wrong, { schemaVersion: 1, identity, review: wrong })
+    assert.ok((await invalid.call('assist_preview', { punch })).error)
+    const reject = await setup(t, null)
+    assert.ok((await reject.call('assist_preview', { punch: { ...punch, action: 'EXIT' } })).error)
+    await assert.rejects(reject.calls, { code: 'ENOENT' })
+})
+
+test('passes the break type version through the correction and resolution drafts', async t => {
+    const typed = { ...correction, change: { kind: 'REPLACE', punchId: movementId, movement: {
+        ...movement, action: 'START_BREAK', breakTypeVersionId: typedBreak.versionId,
+    } } }
+    const correctionReview = { ...review, kind: 'CORRECTION', proposal: typed }
+    const correctionFixture = await setup(t, correctionReview, { schemaVersion: 1, identity, review: correctionReview })
+    assert.deepEqual((await correctionFixture.call('correction_preview', {
+        employeeId: 17, date: workDate, correction: typed,
+    })).data?.review.proposal, typed)
+    assert.deepEqual((await correctionFixture.calls())[0].input, typed)
+
+    const resolution = { ...typed, decision: 'APPROVED' }
+    const resolutionReview = { ...review, kind: 'REQUEST_RESOLVE', proposal: { ...resolution, solicitudId } }
+    const resolutionFixture = await setup(t, resolutionReview, { schemaVersion: 1, identity, review: resolutionReview })
+    assert.deepEqual((await resolutionFixture.call('resolution_preview', {
+        solicitudId, employeeId: 17, date: workDate, resolution,
+    })).data?.review.proposal, resolutionReview.proposal)
+    assert.deepEqual((await resolutionFixture.calls())[0].input, resolution)
+})
