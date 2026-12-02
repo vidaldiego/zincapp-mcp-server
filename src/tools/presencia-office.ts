@@ -76,7 +76,8 @@ export class OfficePresencia {
         const input = assistedPunch.parse(punch)
         return this.preview('assist', input, [], reviewed =>
             reviewed.kind === 'ASSISTED_PUNCH' && reviewed.employeeId === input.employeeId &&
-            reviewed.proposal.employeeId === input.employeeId)
+            reviewed.proposal.employeeId === input.employeeId && reviewed.proposal.action === input.action &&
+            reviewed.proposal.breakTypeVersionId === input.breakTypeVersionId)
     }
 
     async listDays(filters: z.input<typeof daysFilters>) {

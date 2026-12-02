@@ -6,6 +6,7 @@ export const employeeId = identifier.min(1)
 const date = z.string().date()
 const timestamp = z.string().datetime({ offset: true })
 const revision = z.string().min(1).max(128)
+const count = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)
 const action = z.enum(['ENTRY', 'START_BREAK', 'END_BREAK', 'EXIT'])
 const centerFields = { clientId: identifier, centerId: identifier }
 const centerPlace = z.object({ kind: z.literal('CENTER'), ...centerFields }).strict()
@@ -13,6 +14,16 @@ const place = z.discriminatedUnion('kind', [
     centerPlace,
     z.object({ kind: z.literal('REMOTE') }).strict(),
 ])
+const breakType = z.object({
+    typeId: requestId, versionId: requestId, label: z.string().min(1).max(160).regex(/\S/), paid: z.boolean(),
+    mealTreatment: z.enum(['UNRELATED', 'REPLACES_UNRECORDED_MEAL']), minimumDurationMs: count, enabled: z.boolean(),
+}).strict().refine(value => !value.paid || value.mealTreatment === 'UNRELATED')
+const breakTypes = z.array(breakType).max(32).refine(types =>
+    new Set(types.map(type => type.typeId)).size === types.length &&
+    new Set(types.map(type => type.versionId)).size === types.length)
+const validBreakVersion = (value: { action: string; breakTypeVersionId?: string }) =>
+    value.breakTypeVersionId === undefined || value.action === 'START_BREAK'
+
 const participation = z.object({
     effectiveFrom: date,
     mode: z.enum(['SCHEDULED', 'VOLUNTARY', 'INACTIVE']),
@@ -22,15 +33,17 @@ const participation = z.object({
 })
 export const configurationChange = participation.extend({ requestId, revision }).strict()
 export const assistedPunch = z.object({
-    requestId, employeeId, action, place, reason: z.string().min(1).max(500),
-}).strict()
+    requestId, employeeId, action, place, reason: z.string().min(1).max(500), breakTypeVersionId: requestId.optional(),
+}).strict().refine(validBreakVersion, { path: ['breakTypeVersionId'], message: 'Solo está disponible en START_BREAK.' })
 
 export const configuration = z.object({
     employeeId, revision,
-    periods: z.array(participation.extend({ effectiveUntil: date.nullish() }).strict()),
+    periods: z.array(participation.extend({
+        effectiveUntil: date.nullish(), defaultCaptureMode: z.enum(['WITH_BREAKS', 'ENTRY_EXIT']).optional(),
+    }).strict()),
+    breakTypes: breakTypes.optional(),
 }).strict()
 
-const count = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)
 const dayTotals = z.object({ confirmedMs: count, provisionalMs: count, breakMs: count }).strict()
 const cursor = z.string().min(1).max(4096)
 const zone = z.string().min(1).max(50)
@@ -50,11 +63,13 @@ const mealAssessment = z.object({
     observedWorkMs: count, deductionMs: count.optional(), netWorkMs: count.optional(),
 }).strict()
 const punch = z.object({ action, at: timestamp }).strict()
-const movement = z.object({
+const timedMovement = z.object({
     action, at: z.string().datetime().regex(/T\d{2}:\d{2}:\d{2}(?:\.\d{1,3}0{0,6})?Z$/), place,
 }).strict()
+const movement = timedMovement.extend({ breakTypeVersionId: requestId.optional() }).strict()
+    .refine(validBreakVersion, { path: ['breakTypeVersionId'], message: 'Solo está disponible en START_BREAK.' })
 const importedProposal = z.object({
-    kind: z.literal('ADD'), movement: movement.extend({ action: z.enum(['ENTRY', 'EXIT']), place: centerPlace }),
+    kind: z.literal('ADD'), movement: timedMovement.extend({ action: z.enum(['ENTRY', 'EXIT']), place: centerPlace }),
 }).strict()
 const dayRequest = z.object({
     id: requestId, employeeId, workDate: date, reason, createdAt: timestamp, status: requestStatus,
@@ -89,8 +104,8 @@ export const day = z.object({
     totals: dayTotals,
     movements: z.array(punch.extend({
         id: requestId, place, origin: z.enum(['OWN_PUNCH', 'ASSISTED_PUNCH', 'CORRECTION', 'REQUEST_RESOLVE']),
-        effective: z.boolean(),
-    }).strict()),
+        effective: z.boolean(), breakType: breakType.optional(),
+    }).strict().refine(value => value.breakType === undefined || value.action === 'START_BREAK' && value.breakType.enabled)),
     corrections: z.array(z.object({
         id: requestId, kind: correctionKind, reason, createdAt: timestamp, createdBy: z.string().min(1).nullish(),
         active: z.boolean(), targetPunchId: requestId.nullish(), replacementPunchId: requestId.nullish(),
@@ -99,7 +114,7 @@ export const day = z.object({
     requests: z.array(dayRequest),
     capabilities: z.object({ correct: z.boolean(), resolve: z.boolean(), confirmMeal: z.boolean().optional() }).strict(),
     placeLabels: z.array(z.object({ ...centerFields, name: z.string().min(1) }).strict()).optional(),
-    meal: mealAssessment.optional(),
+    meal: mealAssessment.optional(), breakTypes: breakTypes.optional(), archived: z.literal(true).optional(),
 }).strict()
 export const requestsPage = z.object({ rows: z.array(dayRequest), nextCursor: cursor.nullish() }).strict()
 
@@ -111,8 +126,8 @@ const singleMovementChange = z.discriminatedUnion('kind', [
 ])
 const addClosedDay = z.object({
     kind: z.literal('ADD'),
-    movement: movement.extend({ action: z.literal('ENTRY') }),
-    exit: movement.extend({ action: z.literal('EXIT') }),
+    movement: timedMovement.extend({ action: z.literal('ENTRY') }),
+    exit: timedMovement.extend({ action: z.literal('EXIT') }),
 }).strict()
 export const correctionChange = z.union([singleMovementChange, addClosedDay])
 const changes = z.object({ requestId, expectedRevision: revision, reason }).strict()
