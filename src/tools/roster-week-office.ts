@@ -30,7 +30,7 @@ function weekDate(monday: string, offset: number) {
 }
 
 function validateIntent(week: string, intent: z.output<typeof rosterIntent>) {
-    const selected = new Set(intent.cells.map(cellKey))
+    const selected = new Map(intent.cells.map(cell => [cellKey(cell), cell.choice]))
     const end = weekDate(week, 6)
     if (selected.size !== intent.cells.length || intent.cells.some(({ date }) => date < week || date > end)) {
         throw new RosterWeekToolError('Indica cada pareja persona y fecha una sola vez y dentro de la semana.')
@@ -102,7 +102,10 @@ export class OfficeRosterWeek {
             if (reviewed.monday !== selectedWeek || reviewed.requestId !== intent.requestId ||
                 reviewed.action !== intent.action || reviewed.draftRevision !== intent.draftRevision ||
                 (reviewed.publishedRevision ?? null) !== intent.publishedRevision ||
-                reviewed.changes.some(change => !selected.has(cellKey(change)) || change.planningOnly && intent.action !== 'PUBLISH') ||
+                reviewed.changes.some(change => {
+                    const choice = selected.get(cellKey(change))
+                    return !choice || change.planningOnly && (intent.action !== 'PUBLISH' || choice === 'REST' || choice === 'PENDING')
+                }) ||
                 reviewed.blockers.some(blocker => !selected.has(cellKey(blocker)) && !(
                     intent.action === 'PUBLISH' && blocker.code === 'PRESENCIA_ROSTER_PENDING_WEEKDAY' &&
                     employees.has(blocker.employeeId) && blocker.date >= selectedWeek && blocker.date <= friday

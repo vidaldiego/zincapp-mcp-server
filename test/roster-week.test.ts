@@ -183,6 +183,19 @@ test('preserves a late assignment in the private publication handoff', async t =
     assert.match(result.data.terminalCommand, /attendance roster week publish --proposal=/)
 })
 
+test('rejects a late shift for a requested rest or pending cell', async t => {
+    const response = {
+        ...visible, changes: [{ ...visible.changes[0], planningOnly: true }, ...visible.changes.slice(1)],
+    }
+    for (const choice of ['REST', 'PENDING']) {
+        const selection = { ...intent, cells: [{ employeeId: 17, date: monday, choice }, ...intent.cells.slice(1)] }
+        const saved = { ...envelope, intent: selection, review: { ...response, proof: envelope.review.proof } }
+        const { call, stateDir } = await setup(t, { response, envelope: saved })
+        assert.match((await call('preview', { week: monday, intent: selection })).error ?? '', /revisión.*solicitada/)
+        assert.deepEqual(await readdir(stateDir), [])
+    }
+})
+
 test('returns blockers for a copy proposal without writing a confirmable file', async t => {
     const copy = { ...intent, action: 'SAVE_DRAFT', copyFromMonday: '2026-11-16',
         cells: [{ employeeId: 17, date: saturday, choice: 'COPY' }] }
