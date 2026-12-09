@@ -102,7 +102,7 @@ export class OfficeRosterWeek {
             if (reviewed.monday !== selectedWeek || reviewed.requestId !== intent.requestId ||
                 reviewed.action !== intent.action || reviewed.draftRevision !== intent.draftRevision ||
                 (reviewed.publishedRevision ?? null) !== intent.publishedRevision ||
-                reviewed.changes.some(change => !selected.has(cellKey(change))) ||
+                reviewed.changes.some(change => !selected.has(cellKey(change)) || change.planningOnly && intent.action !== 'PUBLISH') ||
                 reviewed.blockers.some(blocker => !selected.has(cellKey(blocker)) && !(
                     intent.action === 'PUBLISH' && blocker.code === 'PRESENCIA_ROSTER_PENDING_WEEKDAY' &&
                     employees.has(blocker.employeeId) && blocker.date >= selectedWeek && blocker.date <= friday

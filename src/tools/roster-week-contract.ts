@@ -63,7 +63,9 @@ export const rosterWeek = z.object({
 export const rosterReview = z.object({
     requestId, action, monday, draftRevision: identifier, publishedRevision: identifier.min(1).nullish(),
     digest: z.string().regex(/^[0-9a-f]{64}$/), expiresAt: instant.nullish(),
-    changes: z.array(subject.extend({ before: value.nullish(), after: value }).strict()).max(500),
+    changes: z.array(subject.extend({
+        before: value.nullish(), after: value, planningOnly: z.literal(true).optional(),
+    }).strict().refine(change => !change.planningOnly || change.before == null && change.after.kind === 'SHIFT')).max(500),
     blockers: z.array(subject.extend({ code: z.string().max(64).regex(/^PRESENCIA_[A-Z_]+$/) }).strict()).max(3000),
 }).strict()
 

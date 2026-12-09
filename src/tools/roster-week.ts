@@ -39,7 +39,7 @@ export function registerOfficeRosterWeek(server: McpServer, roster: OfficeRoster
     }, safe(({ view, ...scope }: z.output<typeof pendingScope>) => roster.week('pending', scope, view)))
 
     server.registerTool('attendance_roster_week_preview', {
-        description: 'Revisa guardar un borrador o publicar celdas concretas. Indica el UUID, las revisiones actuales y una lista explícita de personas y fechas con SHIFT, REST, PENDING, DRAFT o COPY. Sábado puede quedar PENDING. Da a la persona terminalCommand para revisar y confirmar en su CLI interactiva. Si hay bloqueos, solicita una nueva revisión.',
+        description: 'Revisa guardar un borrador o publicar celdas concretas. Indica el UUID, las revisiones actuales y una lista explícita de personas y fechas con SHIFT, REST, PENDING, DRAFT o COPY. Sábado puede quedar PENDING. Un cambio con planningOnly se añade al cuadrante y los ajustes de horas se confirman aparte. Da a la persona terminalCommand para revisar y confirmar en su CLI interactiva. Si hay bloqueos, solicita una nueva revisión.',
         inputSchema: preview, annotations: privateFile,
     }, safe((data: z.output<typeof preview>) => roster.preview(data.week, data.intent)))
 
