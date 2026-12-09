@@ -171,6 +171,18 @@ test('preserves the meal cutoff from a reviewed roster change before private han
     assert.deepEqual(result.data.review, response)
 })
 
+test('preserves a late assignment in the private publication handoff', async t => {
+    const response = {
+        ...visible, changes: [{ ...visible.changes[0], planningOnly: true }, ...visible.changes.slice(1)],
+    }
+    const saved = { ...envelope, review: { ...response, proof: envelope.review.proof } }
+    const { call } = await setup(t, { response, envelope: saved })
+    const result = await call('preview', { week: monday, intent })
+    assert.equal(result.error, undefined)
+    assert.deepEqual(result.data.review, response)
+    assert.match(result.data.terminalCommand, /attendance roster week publish --proposal=/)
+})
+
 test('returns blockers for a copy proposal without writing a confirmable file', async t => {
     const copy = { ...intent, action: 'SAVE_DRAFT', copyFromMonday: '2026-11-16',
         cells: [{ employeeId: 17, date: saturday, choice: 'COPY' }] }
