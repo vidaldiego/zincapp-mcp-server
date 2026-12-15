@@ -31,6 +31,12 @@ Conserva las propuestas antiguas y sus identificadores para consultar el
 resultado antes de preparar otra operación. No se convierten ni se reenvían
 automáticamente al nuevo sistema.
 
+Antes de retirar el cliente y la API clásicos, consulta cada resultado pendiente
+con la CLI anterior, el perfil de oficina original y su registro de intentos.
+Ejecuta `attendance roster operation --request-id <uuid>` y conserva el recibo.
+Si sigue sin confirmación, deja esa operación pendiente de auditoría de oficina.
+La consulta de semanas de Presencia sólo reconoce operaciones nativas.
+
 ## Presencia de RR. HH.
 
 Las herramientas de Presencia están disponibles desde MCP `1.14.0` y
