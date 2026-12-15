@@ -7,8 +7,6 @@ import { loadConfig } from './config.js'
 import { ZincAppClient } from './client.js'
 import { registerAllTools } from './tools/index.js'
 import { registerAllResources } from './resources/index.js'
-import { registerOfficeRoster } from './tools/roster.js'
-import { OfficeRoster } from './tools/roster-office.js'
 import { OfficeRosterWeek } from './tools/roster-week-office.js'
 import { registerOfficeRosterWeek } from './tools/roster-week.js'
 import { OfficePresencia } from './tools/presencia-office.js'
@@ -28,7 +26,6 @@ async function main() {
         registerAllResources(server, client)
     }
     if (config.roster) {
-        registerOfficeRoster(server, new OfficeRoster(config.roster))
         registerOfficeRosterWeek(server, new OfficeRosterWeek({
             ...config.roster,
             stateDir: join(dirname(config.roster.stateDir), 'office-roster-week'),
